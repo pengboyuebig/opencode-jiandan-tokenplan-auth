@@ -1,0 +1,29 @@
+{
+  "name": "opencode-jiandan-tokenplan-auth",
+  "version": "0.1.0",
+  "description": "OpenCode / magpie provider plugin: 简蛋 TokenPlan（OAuth 登录 + TokenPlan 模型代理）",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "lib",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "jiandan",
+    "tokenplan"
+  ],
+  "magpie": {
+    "name": "简蛋 TokenPlan",
+    "summary": {
+      "zh": "登录简蛋账号，把简蛋 TokenPlan 的模型接入 magpie。",
+      "en": "Sign in to Jiandan and use its TokenPlan models through magpie."
+    },
+    "maxConcurrency": 4
+  },
+  "license": "MIT"
+}
