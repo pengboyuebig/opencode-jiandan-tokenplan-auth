@@ -1,9 +1,12 @@
 {
   "name": "opencode-jiandan-tokenplan-auth",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenCode / magpie provider plugin: 简蛋 TokenPlan（OAuth 登录 + TokenPlan 模型代理）",
   "type": "module",
   "main": "./index.mjs",
+  "scripts": {
+    "test": "bun test"
+  },
   "files": [
     "index.mjs",
     "lib",

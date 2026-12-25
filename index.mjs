@@ -1,6 +1,7 @@
 // 简蛋 TokenPlan 供应商插件（magpie / OpenCode v1）
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import {
   PROVIDER_ID,
@@ -19,6 +20,7 @@ import {
   findDesktopInstallationId,
 } from './lib/const.mjs'
 import { athOf, createDpopProof, updateClockOffsetFromHeaders } from './lib/dpop.mjs'
+import { errorCodeFromText } from './lib/errors.mjs'
 import {
   buildAuthorizeUrl,
   createPkce,
@@ -121,17 +123,30 @@ const MODEL_HEADERS_SKIP = [
 
 const REFRESHABLE_401_CODES = new Set(['ACCOUNT_TOKEN_EXPIRED', 'ACCOUNT_TOKEN_INVALID', 'AUTHENTICATION_ERROR'])
 
-function errorCodeFromText(text) {
+function responseWithBody(res, text) {
+  const headers = new Headers(res.headers)
+  headers.delete('content-length')
+  headers.delete('content-encoding')
+  headers.delete('transfer-encoding')
+  return new Response(text, { status: res.status, statusText: res.statusText, headers })
+}
+
+async function discardBody(res) {
   try {
-    const j = JSON.parse(text)
-    const c =
-      j?.code ??
-      (j?.error && typeof j.error === 'object' ? j.error.code || j.error.type : '') ??
-      (typeof j?.error === 'string' ? j.error : '')
-    return String(c || '')
+    await res?.body?.cancel?.()
   } catch {
-    return ''
+    // ignore
   }
+}
+
+// magpie 的 input.directory 是配置目录；OpenCode 里是项目目录，不能把状态写进用户仓库
+function installationFilePath(input) {
+  const isMagpie = Boolean(input?.magpie) || input?.project?.id === 'magpie'
+  if (isMagpie) {
+    return input?.directory ? path.join(input.directory, 'jiandan-tokenplan', 'installation.json') : ''
+  }
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
+  return path.join(base, 'opencode', 'jiandan-tokenplan', 'installation.json')
 }
 
 function fallbackModelsFor(api) {
@@ -289,8 +304,7 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
   }
 
   async function loadInstallationId() {
-    const dir = input?.directory
-    const file = dir ? path.join(dir, 'jiandan-tokenplan', 'installation.json') : ''
+    const file = installationFilePath(input)
     let saved = null
     if (file) {
       try {
@@ -537,9 +551,9 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
               return fetch(urlOrRequest, init)
             }
             const auth = await currentAuth(getAuth)
-            if (!auth?.access) throw new Error('尚未登录简蛋 TokenPlan，请先登录')
             const origin = originOf(auth)
             if (targetUrl.origin !== origin) return fetch(urlOrRequest, init)
+            if (!auth?.access) throw new Error('尚未登录简蛋 TokenPlan，请先登录')
 
             const method = String(init?.method || urlOrRequest?.method || 'GET').toUpperCase()
             const replayable = canReplayBody(init?.body)
@@ -550,7 +564,8 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
             const incomingAccept = incoming.get('accept')
             const incomingContentType = incoming.get('content-type')
             for (const k of MODEL_HEADERS_SKIP) incoming.delete(k)
-            const isAnthropicMessages = targetUrl.pathname.endsWith('/messages')
+            const isAnthropicMessages =
+              targetUrl.pathname.endsWith('/messages') || targetUrl.pathname.endsWith('/messages/count_tokens')
             let wantsStream = false
             if (bodyText) {
               try {
@@ -568,7 +583,9 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
               headers.set('X-Client-App', CLIENT_APP_HEADER)
               headers.set('Accept-Encoding', 'identity')
               headers.set('Connection', 'keep-alive')
-              headers.set('Content-Type', incomingContentType || 'application/json')
+              if (incomingContentType || init?.body != null) {
+                headers.set('Content-Type', incomingContentType || 'application/json')
+              }
               if (wantsStream) headers.set('Accept', 'text/event-stream')
               else if (incomingAccept) headers.set('Accept', incomingAccept)
               if (isAnthropicMessages) headers.set('anthropic-version', '2023-06-01')
@@ -597,6 +614,7 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
             let res = await send(auth)
             const nn = res.headers.get('dpop-nonce')?.trim()
             if (replayable && nn && (res.status === 400 || res.status === 401)) {
+              await discardBody(res)
               res = await send(auth, nn)
             }
             if (res.status === 401 && replayable) {
@@ -604,12 +622,7 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
               // 桌面端只对登录/令牌类错误码刷新重试
               const errCode = errorCodeFromText(failureText)
               if (errCode && !REFRESHABLE_401_CODES.has(errCode.toUpperCase())) {
-                return new Response(failureText || '', {
-                  status: res.status,
-                  headers: {
-                    'content-type': res.headers.get('content-type') || 'application/json; charset=utf-8',
-                  },
-                })
+                return responseWithBody(res, failureText || '')
               }
               let next = null
               let refreshError = null
@@ -639,7 +652,10 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
               }
               res = await send(next)
               const nn2 = res.headers.get('dpop-nonce')?.trim()
-              if (nn2 && (res.status === 400 || res.status === 401)) res = await send(next, nn2)
+              if (nn2 && (res.status === 400 || res.status === 401)) {
+                await discardBody(res)
+                res = await send(next, nn2)
+              }
             }
             return res
           },
@@ -694,6 +710,8 @@ export const _internal = {
   buildUsage,
   conversationIdFromBody,
   conversationIdFromSeed,
+  errorCodeFromText,
+  installationFilePath,
   plugin: JiandanTokenPlanPlugin,
   isChatModel,
   version: PLUGIN_VERSION,

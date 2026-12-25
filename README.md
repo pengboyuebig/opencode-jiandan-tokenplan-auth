@@ -16,7 +16,7 @@
 
 ## 模型与额度
 
-- 模型列表按账号实时从简蛋 TokenPlan 读取（`/api/easy_egg/v1/models`），未登录时显示内置的默认列表。
+- 模型列表按账号实时从简蛋 TokenPlan 读取（`/api/easy_egg/v1/models`），未登录时显示内置的默认列表；`provider.models` 是 magpie 的钩子，在 OpenCode 下会显示内置默认列表。
 - 请求经插件转成 DPoP 签名的 `Authorization: DPoP <token>`，发往 `https://tokenrhythm.studio/api/easy_egg/v1`。
 - 用量卡片通过 `getMyPlan` + `listPlans` 显示套餐名称、剩余积分 / 总额度与到期时间。
 
@@ -31,7 +31,7 @@
 - `origin`：简蛋站点地址，默认生产环境 `https://tokenrhythm.studio`（测试线路为 `https://lane.tokenrhythm.studio`）。
 - `callbackPort`：本地回调端口，默认 `0` 由系统分配；被占用时也会自动改用空闲端口。
 - `loginTimeoutMs`：等待浏览器登录的超时时间（毫秒），默认 5 分钟。
-- `reuseDesktopInstallation`：默认 `true`，登录时复用本机简蛋桌面端 `token_plan_device.json` 里的 `installation_id`，让设备标识与桌面端一致；设为 `false` 时使用插件自己生成并保存在 magpie 配置目录 `jiandan-tokenplan/installation.json` 的标识。
+- `reuseDesktopInstallation`：默认 `true`，登录时复用本机简蛋桌面端 `token_plan_device.json` 里的 `installation_id`，让设备标识与桌面端一致；设为 `false` 时使用插件自己生成并保存在 magpie 配置目录 `jiandan-tokenplan/installation.json` 的标识（OpenCode 下保存在 `~/.config/opencode/jiandan-tokenplan/installation.json`）。
 
 ## 客户端指纹
 
@@ -43,6 +43,6 @@
 - 模型推理请求：`Connection: keep-alive`、`Content-Type: application/json`、`DPoP` 签名、`X-Conversation-Id`（标准 UUID），流式带 `Accept: text/event-stream`，Anthropic 路径带 `anthropic-version: 2023-06-01`。
 - `User-Agent` 为 `SimpleEgg/0.6.1 OpenSquilla/<opensquilla 版本>`（与桌面端一致，可用 `SIMPLEEGG_UA` 覆盖），`X-Client-App` 为 `simpleegg`；`installation_id` 默认复用桌面端；DPoP `iat` 按服务端 `Date` 头校时。
 - 换 token 时校验返回的 `client_id` 与 `scope` 覆盖申请范围；`expires_in` 默认 900 秒、最小按 30 秒计。
-- 刷新 token 仅在 401 错误码为 `ACCOUNT_TOKEN_EXPIRED` / `ACCOUNT_TOKEN_INVALID` / `AUTHENTICATION_ERROR` 时触发一次。
+- 刷新 token 仅在 401 错误码为 `ACCOUNT_TOKEN_EXPIRED` / `ACCOUNT_TOKEN_INVALID` / `AUTHENTICATION_ERROR`（或响应里解析不出错误码）时触发一次；其他明确的错误码直接返回，不刷新。
 
 底层网络栈仍是 Bun `fetch`，TLS/HTTP2 指纹、HTTP 头顺序、JSON 正文字符间距无法与桌面端 Python 客户端完全一致。
