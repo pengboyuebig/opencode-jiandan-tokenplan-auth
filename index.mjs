@@ -15,10 +15,10 @@ import {
   MODELS_TTL_MS,
   PLANS_TTL_MS,
   normalizeOrigin,
-  deviceHeaders,
   detectDesktopUA,
+  findDesktopInstallationId,
 } from './lib/const.mjs'
-import { athOf, createDpopProof } from './lib/dpop.mjs'
+import { athOf, createDpopProof, updateClockOffsetFromHeaders } from './lib/dpop.mjs'
 import {
   buildAuthorizeUrl,
   createPkce,
@@ -76,6 +76,8 @@ function resolveOptions(raw, input) {
         : DEFAULT_CALLBACK_PATH,
     loginTimeoutMs:
       Number(merged.loginTimeoutMs) > 0 ? Number(merged.loginTimeoutMs) : DEFAULT_LOGIN_TIMEOUT_MS,
+    // 默认复用本机简蛋桌面端的 installation_id（设备标识与桌面端一致）
+    reuseDesktopInstallation: merged.reuseDesktopInstallation !== false,
   }
 }
 
@@ -99,11 +101,36 @@ function canReplayBody(body) {
   )
 }
 
-function applyCommonHeaders(headers) {
-  headers.set('x-client-app', CLIENT_APP_HEADER)
-  if (!headers.has('user-agent')) headers.set('user-agent', detectDesktopUA())
-  for (const [k, v] of Object.entries(deviceHeaders())) {
-    if (!headers.has(k)) headers.set(k, v)
+// 桌面端模型请求会刷新/丢弃的认证与标识头；其余（如 anthropic-beta）按 SDK/agent 原样转发
+const MODEL_HEADERS_SKIP = [
+  'authorization',
+  'x-api-key',
+  'api-key',
+  'user-agent',
+  'x-client-app',
+  'accept-encoding',
+  'connection',
+  'dpop',
+  'x-conversation-id',
+  'anthropic-version',
+  'content-type',
+  'accept',
+  'host',
+  'content-length',
+]
+
+const REFRESHABLE_401_CODES = new Set(['ACCOUNT_TOKEN_EXPIRED', 'ACCOUNT_TOKEN_INVALID', 'AUTHENTICATION_ERROR'])
+
+function errorCodeFromText(text) {
+  try {
+    const j = JSON.parse(text)
+    const c =
+      j?.code ??
+      (j?.error && typeof j.error === 'object' ? j.error.code || j.error.type : '') ??
+      (typeof j?.error === 'string' ? j.error : '')
+    return String(c || '')
+  } catch {
+    return ''
   }
 }
 
@@ -263,24 +290,53 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
 
   async function loadInstallationId() {
     const dir = input?.directory
-    if (!dir) return crypto.randomUUID()
-    const file = path.join(dir, 'jiandan-tokenplan', 'installation.json')
-    try {
-      const saved = JSON.parse(await fs.readFile(file, 'utf8'))
-      if (saved?.installationId && /^[0-9a-f-]{36}$/i.test(saved.installationId)) {
-        return saved.installationId
+    const file = dir ? path.join(dir, 'jiandan-tokenplan', 'installation.json') : ''
+    let saved = null
+    if (file) {
+      try {
+        saved = JSON.parse(await fs.readFile(file, 'utf8'))
+      } catch {
+        saved = null
       }
-    } catch {
-      // 首次登录：生成并保存
     }
-    const id = crypto.randomUUID()
-    try {
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, JSON.stringify({ installationId: id, createdAt: Date.now() }), 'utf8')
-    } catch {
-      // 写不了就本次使用
+    const savedId =
+      saved?.installationId && /^[0-9a-f-]{36}$/i.test(saved.installationId)
+        ? saved.installationId
+        : ''
+    const savedSource = saved?.source || (savedId ? 'plugin' : '')
+
+    let chosen = ''
+    let source = ''
+    if (options.reuseDesktopInstallation) {
+      const desktopId = findDesktopInstallationId()
+      if (desktopId) {
+        chosen = desktopId
+        source = 'desktop'
+      } else if (savedId) {
+        chosen = savedId
+        source = savedSource
+      }
+    } else if (savedId && savedSource !== 'desktop') {
+      chosen = savedId
+      source = 'plugin'
     }
-    return id
+    if (!chosen) {
+      chosen = crypto.randomUUID()
+      source = 'plugin'
+    }
+    if (file && (savedId !== chosen || saved?.source !== source)) {
+      try {
+        await fs.mkdir(path.dirname(file), { recursive: true })
+        await fs.writeFile(
+          file,
+          JSON.stringify({ installationId: chosen, source, createdAt: saved?.createdAt || Date.now() }),
+          'utf8',
+        )
+      } catch {
+        // 写不了就本次使用
+      }
+    }
+    return chosen
   }
 
   async function authorize(_inputs, { signal } = {}) {
@@ -440,7 +496,8 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
     auth: {
       provider: PROVIDER_ID,
       methods: [{ type: 'oauth', label: '登录简蛋', authorize }],
-      refreshLead: 5 * 60 * 1000,
+      // 与桌面端 _REFRESH_EARLY_SECONDS（60s）一致：到期前 60 秒才续期
+      refreshLead: 60 * 1000,
 
       async refresh(auth) {
         const origin = originOf(auth)
@@ -488,22 +545,42 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
             const replayable = canReplayBody(init?.body)
             const bodyText = typeof init?.body === 'string' ? init.body : replayable ? bodyToText(init?.body) : ''
 
-            const send = async (a, nonceOverride) => {
-              const headers = new Headers(init?.headers)
-              // 去掉 SDK 按 API Key 生成的认证头，改用 DPoP
-              headers.delete('authorization')
-              headers.delete('x-api-key')
-              headers.delete('api-key')
-              applyCommonHeaders(headers)
-              if (!headers.has('content-type')) headers.set('content-type', 'application/json')
-              if (!headers.has('accept')) headers.set('accept', 'application/json')
-              if (!headers.has('x-conversation-id') && bodyText) {
-                headers.set('x-conversation-id', conversationIdFromBody(bodyText))
+            const incoming = new Headers(init?.headers)
+            const existingConv = incoming.get('x-conversation-id')
+            const incomingAccept = incoming.get('accept')
+            const incomingContentType = incoming.get('content-type')
+            for (const k of MODEL_HEADERS_SKIP) incoming.delete(k)
+            const isAnthropicMessages = targetUrl.pathname.endsWith('/messages')
+            let wantsStream = false
+            if (bodyText) {
+              try {
+                wantsStream = JSON.parse(bodyText)?.stream === true
+              } catch {
+                wantsStream = false
               }
+            }
+
+            const send = async (a, nonceOverride) => {
+              // 与桌面端模型请求（http.client keep-alive）一致的头
+              const headers = new Headers()
+              incoming.forEach((v, k) => headers.set(k, v))
+              headers.set('User-Agent', detectDesktopUA())
+              headers.set('X-Client-App', CLIENT_APP_HEADER)
+              headers.set('Accept-Encoding', 'identity')
+              headers.set('Connection', 'keep-alive')
+              headers.set('Content-Type', incomingContentType || 'application/json')
+              if (wantsStream) headers.set('Accept', 'text/event-stream')
+              else if (incomingAccept) headers.set('Accept', incomingAccept)
+              if (isAnthropicMessages) headers.set('anthropic-version', '2023-06-01')
+              const cid = existingConv || (bodyText ? conversationIdFromBody(bodyText) : '')
+              if (cid) headers.set('X-Conversation-Id', cid)
               const key = nonceKey(origin, a)
               const nonce = nonceOverride ?? nonceCache.get(key)
-              headers.set('authorization', `DPoP ${a.access}`)
-              headers.set('dpop', await createDpopProof(a, { htm: method, htu: target, nonce, ath: await athOf(a.access) }))
+              headers.set('Authorization', `DPoP ${a.access}`)
+              headers.set(
+                'DPoP',
+                await createDpopProof(a, { htm: method, htu: target, nonce, ath: await athOf(a.access) }),
+              )
               const res = await fetch(target, {
                 method,
                 headers,
@@ -511,18 +588,29 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
                 signal: init?.signal,
                 redirect: init?.redirect,
               })
-              const nn = res.headers.get('dpop-nonce')
+              updateClockOffsetFromHeaders(target, res.headers)
+              const nn = res.headers.get('dpop-nonce')?.trim()
               if (nn) nonceCache.set(key, nn)
               return res
             }
 
             let res = await send(auth)
-            const nn = res.headers.get('dpop-nonce')
+            const nn = res.headers.get('dpop-nonce')?.trim()
             if (replayable && nn && (res.status === 400 || res.status === 401)) {
               res = await send(auth, nn)
             }
             if (res.status === 401 && replayable) {
               const failureText = await res.text().catch(() => '')
+              // 桌面端只对登录/令牌类错误码刷新重试
+              const errCode = errorCodeFromText(failureText)
+              if (errCode && !REFRESHABLE_401_CODES.has(errCode.toUpperCase())) {
+                return new Response(failureText || '', {
+                  status: res.status,
+                  headers: {
+                    'content-type': res.headers.get('content-type') || 'application/json; charset=utf-8',
+                  },
+                })
+              }
               let next = null
               let refreshError = null
               try {
@@ -550,7 +638,7 @@ const JiandanTokenPlanPlugin = async (input = {}, rawOptions) => {
                 )
               }
               res = await send(next)
-              const nn2 = res.headers.get('dpop-nonce')
+              const nn2 = res.headers.get('dpop-nonce')?.trim()
               if (nn2 && (res.status === 400 || res.status === 401)) res = await send(next, nn2)
             }
             return res
