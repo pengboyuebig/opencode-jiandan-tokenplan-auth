@@ -2,10 +2,15 @@
 
 给 magpie（也兼容 OpenCode v1）用的供应商插件：用简蛋账号登录，把简蛋 TokenPlan 套餐里的模型接入 magpie。
 
+## 安装
+
+- 在 magpie 的「插件 → 发现 → 非官方插件 · GitHub」里找到「简蛋 TokenPlan」安装；或终端：
+  `magpie plugin add github:pengboyuebig/opencode-jiandan-tokenplan-auth`
+- 本地开发时也可直接加载文件夹：`magpie plugin add ./`
+- 安装后在「简蛋 TokenPlan」供应商那一行点「登录简蛋」（终端：`magpie plugin login jiandan`）。
+
 ## 登录方式
 
-- 在 magpie 的「插件 → 已安装」里添加本文件夹（或运行 `magpie plugin add ./`），然后在「简蛋 TokenPlan」供应商那一行点登录。
-- 终端：`magpie plugin add ./`，再 `magpie plugin login jiandan`。
 - 登录使用 OAuth 授权码 + PKCE + DPoP：插件在本机起一个回环地址接收回调，浏览器里登录简蛋后自动完成，不需要手动复制 token。
 - 登录信息保存在 magpie 的 `plugin-auth.json`（权限 600），包含访问令牌、刷新令牌和 DPoP 密钥；token 到期前由 magpie 自动续期。
 

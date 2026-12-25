@@ -7,7 +7,8 @@
   "files": [
     "index.mjs",
     "lib",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "keywords": [
     "opencode",
@@ -17,8 +18,17 @@
     "jiandan",
     "tokenplan"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pengboyuebig/opencode-jiandan-tokenplan-auth.git"
+  },
+  "homepage": "https://github.com/pengboyuebig/opencode-jiandan-tokenplan-auth#readme",
+  "bugs": {
+    "url": "https://github.com/pengboyuebig/opencode-jiandan-tokenplan-auth/issues"
+  },
   "magpie": {
     "name": "简蛋 TokenPlan",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNGRkY2RTUiLz48cGF0aCBkPSJNMzIgN2M5LjUgMCAxOCAxOS41IDE4IDMyIDAgMTAuNS04IDE3LTE4IDE3cy0xOC02LjUtMTgtMTdDMTQgMjYuNSAyMi41IDcgMzIgN3oiIGZpbGw9IiNGNUE2MjMiLz48Y2lyY2xlIGN4PSIyNS41IiBjeT0iMzciIHI9IjIuOCIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9IjM4LjUiIGN5PSIzNyIgcj0iMi44IiBmaWxsPSIjZmZmIi8+PHBhdGggZD0iTTI3IDQ1YzMgMi40IDcgMi40IDEwIDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==",
     "summary": {
       "zh": "登录简蛋账号，把简蛋 TokenPlan 的模型接入 magpie。",
       "en": "Sign in to Jiandan and use its TokenPlan models through magpie."
